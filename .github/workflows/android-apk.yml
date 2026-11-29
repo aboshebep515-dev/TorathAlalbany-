@@ -40,6 +40,43 @@ jobs:
       - name: Build web app
         run: npm run build
 
+      - name: Fix Android WebView startup order
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path("dist/index.html")
+          if not path.is_file():
+              raise SystemExit("ERROR: dist/index.html was not generated")
+
+          html = path.read_text(encoding="utf-8")
+          match = re.search(r'<script\s+defer\s*>(.*?)</script\s*>', html, flags=re.I | re.S)
+          if not match:
+              raise SystemExit("ERROR: expected inline <script defer> was not found")
+
+          if 'id="root"' not in html:
+              raise SystemExit('ERROR: React root element id="root" was not found')
+
+          script = "<script>" + match.group(1) + "</script>"
+          html = html[:match.start()] + html[match.end():]
+
+          body_end = html.lower().rfind("</body>")
+          if body_end < 0:
+              raise SystemExit("ERROR: closing </body> tag was not found")
+
+          html = html[:body_end] + script + "\n" + html[body_end:]
+
+          if html.find('id="root"') > html.find(script):
+              raise SystemExit("ERROR: startup script still appears before the root element")
+
+          path.write_text(html, encoding="utf-8")
+          print("OK: moved the inline app startup script after the React root element")
+
+          if re.search(r'<script\s+defer\s*>', html, flags=re.I):
+              raise SystemExit("ERROR: inline defer script remains")
+          PY
+
       - name: Sync Android project
         run: npx cap sync android
 
