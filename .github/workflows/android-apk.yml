@@ -1,0 +1,55 @@
+
+name: Build Torath Al-Albani APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source parts
+        uses: actions/checkout@v4
+
+      - name: Reassemble source archive
+        run: |
+          cat torath-source.part1 torath-source.part2 torath-source.part3 > source.zip
+          unzip -t source.zip
+          mkdir source
+          unzip -q source.zip -d source
+          shopt -s dotglob
+          cp -a source/. .
+          rm -rf source source.zip torath-source.part1 torath-source.part2 torath-source.part3
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Sync Capacitor Android
+        run: npx cap sync android
+
+      - name: Build release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: torath-albani-release-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
