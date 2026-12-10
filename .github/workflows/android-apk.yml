@@ -1,3 +1,4 @@
+
 name: Build Torath Al-Albani APK
 
 on:
@@ -107,6 +108,20 @@ jobs:
 
       - name: Sync Android project
         run: npx cap sync android
+
+      - name: Remove ZIP files copied into Android assets
+        run: |
+          ASSETS="android/app/src/main/assets"
+          if [ -d "$ASSETS" ]; then
+            find "$ASSETS" -type f -iname '*.zip' -print -delete
+          fi
+
+          if [ -d "$ASSETS" ] && find "$ASSETS" -type f -iname '*.zip' -print -quit | grep -q .; then
+            echo "ERROR: ZIP files remain in Android assets"
+            exit 1
+          fi
+
+          echo "Android assets ZIP check passed."
 
       - name: Build APK
         working-directory: android
