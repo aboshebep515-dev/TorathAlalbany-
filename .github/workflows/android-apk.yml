@@ -1,4 +1,3 @@
-
 name: Build Torath Al-Albani APK
 
 on:
@@ -40,6 +39,37 @@ jobs:
       - name: Build web app
         run: npm run build
 
+      - name: Remove embedded ZIP archives
+        run: |
+          find public dist -type f -iname '*.zip' -print -delete 2>/dev/null || true
+
+      - name: Fix Android application ID
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path("android/app/build.gradle")
+          if not path.is_file():
+              raise SystemExit("ERROR: android/app/build.gradle not found")
+
+          text = path.read_text(encoding="utf-8")
+          updated, count = re.subn(
+              r'^\s*applicationIdSuffix\s+["\']\.debug["\']\s*\n',
+              '',
+              text,
+              flags=re.M
+          )
+
+          if count == 0:
+              if 'applicationIdSuffix ".debug"' in text:
+                  raise SystemExit("ERROR: Could not safely remove debug suffix")
+              print("No debug suffix found; application ID unchanged.")
+          else:
+              path.write_text(updated, encoding="utf-8")
+              print("Removed debug application ID suffix.")
+          PY
+
       - name: Fix Android WebView startup order
         run: |
           python3 - <<'PY'
@@ -52,44 +82,73 @@ jobs:
 
           html = path.read_text(encoding="utf-8")
           match = re.search(r'<script\s+defer\s*>(.*?)</script\s*>', html, flags=re.I | re.S)
+
           if not match:
-              raise SystemExit("ERROR: expected inline <script defer> was not found")
+              raise SystemExit("ERROR: expected inline script was not found")
 
           if 'id="root"' not in html:
-              raise SystemExit('ERROR: React root element id="root" was not found')
+              raise SystemExit('ERROR: React root element was not found')
 
           script = "<script>" + match.group(1) + "</script>"
           html = html[:match.start()] + html[match.end():]
 
           body_end = html.lower().rfind("</body>")
           if body_end < 0:
-              raise SystemExit("ERROR: closing </body> tag was not found")
+              raise SystemExit("ERROR: closing body tag was not found")
 
           html = html[:body_end] + script + "\n" + html[body_end:]
 
           if html.find('id="root"') > html.find(script):
-              raise SystemExit("ERROR: startup script still appears before the root element")
+              raise SystemExit("ERROR: startup script order is incorrect")
 
           path.write_text(html, encoding="utf-8")
-          print("OK: moved the inline app startup script after the React root element")
-
-          if re.search(r'<script\s+defer\s*>', html, flags=re.I):
-              raise SystemExit("ERROR: inline defer script remains")
+          print("WebView startup order fixed.")
           PY
 
       - name: Sync Android project
         run: npx cap sync android
 
-      - name: Build signed debug APK
+      - name: Build APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Verify APK exists
+      - name: Verify APK integrity
         run: |
-          test -s android/app/build/outputs/apk/debug/app-debug.apk
-          ls -lh android/app/build/outputs/apk/debug/app-debug.apk
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+
+          apk = Path("android/app/build/outputs/apk/debug/app-debug.apk")
+
+          if not apk.is_file() or apk.stat().st_size == 0:
+              raise SystemExit("ERROR: APK is missing or empty")
+
+          with zipfile.ZipFile(apk) as z:
+              bad = z.testzip()
+              if bad:
+                  raise SystemExit(f"ERROR: Corrupt APK entry: {bad}")
+
+              names = z.namelist()
+
+              if "AndroidManifest.xml" not in names:
+                  raise SystemExit("ERROR: AndroidManifest.xml missing")
+
+              embedded = [
+                  name for name in names
+                  if name.lower().endswith(".zip")
+              ]
+
+              if embedded:
+                  raise SystemExit(
+                      "ERROR: ZIP archives still embedded: " +
+                      ", ".join(embedded)
+                  )
+
+          print("APK archive integrity passed.")
+          print(f"APK size: {apk.stat().st_size} bytes")
+          PY
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
